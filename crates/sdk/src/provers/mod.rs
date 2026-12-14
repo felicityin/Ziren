@@ -76,6 +76,14 @@ pub trait Prover<C: ZKMProverComponents>: Send + Sync {
 
     fn zkm_prover(&self) -> &ZKMProver<C>;
 
+    /// The client of the GPU server this prover proves on, if it has one.
+    ///
+    /// [`ProverClient::compact_shrink`] sends the shrink there instead of
+    /// proving it in this process.
+    fn cuda_prover(&self) -> Option<&zkm_cuda::ZKMCudaProver> {
+        None
+    }
+
     fn version(&self) -> &str {
         ZKM_CIRCUIT_VERSION
     }

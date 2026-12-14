@@ -27,11 +27,12 @@ pub use provers::{CpuProver, MockProver, Prover};
 
 pub use zkm_build::include_elf;
 pub use zkm_core_executor::{ExecutionReport, HookEnv, ZKMContext, ZKMContextBuilder};
-pub use zkm_core_machine::{io::ZKMStdin, ZKM_CIRCUIT_VERSION};
+pub use zkm_core_machine::{io::ZKMStdin, reduce::ZKMReduceProof, ZKM_CIRCUIT_VERSION};
 pub use zkm_primitives::io::ZKMPublicValues;
 pub use zkm_prover::{
-    CompressedSC, CoreSC, HashableKey, InnerSC, OuterSC, PlonkBn254Proof, ProverMode, ZKMProver,
-    ZKMProvingKey, ZKMVerifyingKey,
+    Blake3Suite, CompactShrink, CompressedSC, CoreSC, HashSuite, HashableKey, InnerSC,
+    Keccak256Suite, OuterSC, PlonkBn254Proof, ProverMode, Sha256Suite, ZKMProver, ZKMProvingKey,
+    ZKMVerifyingKey,
 };
 
 // Re-export the utilities.
@@ -261,6 +262,46 @@ impl ProverClient {
         vk: &ZKMVerifyingKey,
     ) -> Result<(), ZKMVerificationError> {
         self.prover.verify(proof, vk)
+    }
+
+    /// Shrinks a compressed proof to a compact shrink proof over the hash
+    /// suite `S`, the terminal proof a byte-hash verifier such as a Solidity
+    /// one checks.
+    ///
+    /// A prover with a GPU server ([`CudaProver`]) sends the shrink to it;
+    /// any other proves it in this process. Either way the compact shrink is
+    /// proved on CPUs. Verify the result with
+    /// [`ZKMProver::verify_shrink_with`] against independently approved
+    /// verifier data.
+    ///
+    /// ### Examples
+    ///
+    /// ```no_run
+    /// use zkm_sdk::{Keccak256Suite, ProverClient, ZKMStdin};
+    ///
+    /// let elf = test_artifacts::FIBONACCI_ELF;
+    /// let client = ProverClient::new();
+    /// let (pk, _vk) = client.setup(elf);
+    /// let mut stdin = ZKMStdin::new();
+    /// stdin.write(&10u32);
+    /// let compressed = client.prove(&pk, stdin).compressed().run().unwrap();
+    /// let shrink = client.compact_shrink::<Keccak256Suite>(&compressed).unwrap();
+    /// ```
+    pub fn compact_shrink<S: HashSuite>(
+        &self,
+        proof: &ZKMProofWithPublicValues,
+    ) -> anyhow::Result<ZKMReduceProof<CompactShrink<S>>> {
+        let ZKMProof::Compressed(compressed) = &proof.proof else {
+            anyhow::bail!("a compact shrink takes a compressed proof");
+        };
+        let compressed = compressed.as_ref().clone();
+        Ok(match self.prover.cuda_prover() {
+            Some(gpu) => gpu.shrink_with::<CompactShrink<S>>(compressed)?,
+            None => self
+                .prover
+                .zkm_prover()
+                .shrink_with::<CompactShrink<S>>(compressed, zkm_pcs::ZKMProverOpts::default())?,
+        })
     }
 
     /// Gets the current version of the Ziren zkVM.

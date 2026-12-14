@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use tonic::async_trait;
 use zkm_core_executor::ZKMContext;
 use zkm_core_machine::io::ZKMStdin;
+use zkm_core_machine::reduce::ZKMReduceProof;
 use zkm_cuda::{ZKMCudaProver, ZKMGpuServer};
 use zkm_pcs::MachineProver;
 use zkm_prover::ZKM_CIRCUIT_VERSION;
-use zkm_prover::{components::DefaultProverComponents, ZKMProver};
+use zkm_prover::{components::DefaultProverComponents, CompressedSC, ZKMProver};
 
 use crate::install::{try_install_circuit_artifacts, CircuitArtifacts};
 use crate::{
@@ -32,6 +33,17 @@ impl CudaProver {
             cpu_prover: prover,
             cuda_prover: cuda_prover.expect("Failed to initialize CUDA prover"),
         }
+    }
+
+    /// Shrinks a compressed proof on the GPU server with the strategy `T`:
+    /// [`zkm_prover::NativeShrink`] or a `CompactShrink<S>`
+    /// ([`ZKMCudaProver::shrink_with`]). The server proves a compact shrink on
+    /// its host, not on a card.
+    pub fn shrink_with<T: zkm_cuda::CudaShrinkStrategy>(
+        &self,
+        compressed: ZKMReduceProof<CompressedSC>,
+    ) -> Result<ZKMReduceProof<T::Config>> {
+        Ok(self.cuda_prover.shrink_with::<T>(compressed)?)
     }
 
     /// Proves the given program on the given input in the given proof mode,
@@ -250,6 +262,10 @@ impl Prover<DefaultProverComponents> for CudaProver {
         &self.cpu_prover
     }
 
+    fn cuda_prover(&self) -> Option<&ZKMCudaProver> {
+        Some(&self.cuda_prover)
+    }
+
     fn take_prove_ms(&self) -> Option<u64> {
         self.cuda_prover.take_server_prove_ms()
     }
@@ -278,7 +294,7 @@ mod test {
     use super::check_served_keys;
     use crate::{utils, ProverClient};
     use zkm_core_machine::io::ZKMStdin;
-    use zkm_prover::{components::DefaultProverComponents, ZKMProver};
+    use zkm_prover::{components::DefaultProverComponents, CompressedSC, ZKMProver};
 
     /// The keys of the ELF that was sent pass. A reply is refused when its verifying key,
     /// the copy inside its proving key or its ELF belongs to another program, and when a
